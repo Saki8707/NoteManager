@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="NoteManager.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Note Manager">
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Naslovna traka sa tabovima (kao Windows 11 Notepad) -->
+        <Grid x:Name="TitleRow" Grid.Row="0" MinHeight="40">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <FontIcon x:Name="AppIcon" Glyph="&#xE70B;" FontSize="16" Margin="14,0,6,0" VerticalAlignment="Center"
+                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            <TabView x:Name="Tabs" Grid.Column="1" VerticalAlignment="Bottom"
+                     IsAddTabButtonVisible="True" CanReorderTabs="True" CanDragTabs="True" AllowDrop="True"
+                     TabWidthMode="Equal" CloseButtonOverlayMode="Auto"
+                     AddTabButtonClick="Tabs_AddTabButtonClick"
+                     TabCloseRequested="Tabs_TabCloseRequested"
+                     SelectionChanged="Tabs_SelectionChanged"
+                     TabItemsChanged="Tabs_TabItemsChanged"
+                     TabDragCompleted="Tabs_TabDragCompleted">
+                <TabView.TabStripFooter>
+                    <Grid x:Name="FooterGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MinWidth="48" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="DragRegion" Background="Transparent" />
+                        <StackPanel x:Name="NavButtons" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button x:Name="HistoryNavButton" Style="{StaticResource NavIconButton}" Click="HistoryNav_Click"
+                                    ToolTipService.ToolTip="Istorija" AutomationProperties.Name="Istorija">
+                                <FontIcon Glyph="&#xE81C;" FontSize="15" />
+                            </Button>
+                            <Button x:Name="TemplatesNavButton" Style="{StaticResource NavIconButton}" Click="TemplatesNav_Click"
+                                    ToolTipService.ToolTip="Šabloni" AutomationProperties.Name="Šabloni">
+                                <FontIcon Glyph="&#xE8A5;" FontSize="15" />
+                            </Button>
+                            <Button x:Name="StatsNavButton" Style="{StaticResource NavIconButton}" Click="StatsNav_Click"
+                                    ToolTipService.ToolTip="Statistika" AutomationProperties.Name="Statistika">
+                                <FontIcon Glyph="&#xE9D2;" FontSize="15" />
+                            </Button>
+                            <Button x:Name="SettingsNavButton" Style="{StaticResource NavIconButton}" Click="SettingsNav_Click"
+                                    ToolTipService.ToolTip="Podešavanja" AutomationProperties.Name="Podešavanja">
+                                <FontIcon Glyph="&#xE713;" FontSize="15" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </TabView.TabStripFooter>
+            </TabView>
+        </Grid>
+
+        <!-- Radna površina -->
+        <Grid Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+
+            <!-- Unos napomena -->
+            <Grid x:Name="EditorView">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="EditorStack" Padding="20,14,20,14" Spacing="10" MaxWidth="1200">
+
+                        <InfoBar x:Name="MessageBar" IsOpen="False" IsClosable="True" Closed="MessageBar_Closed" />
+
+                        <!-- Prepoznavanje -->
+                        <Grid x:Name="RecognizeRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="PasteBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="34" MaxHeight="90"
+                                     PlaceholderText="Nalepite podatke, npr. INC000012345692 petar.petrovic 4.12.2026 13:44:57 TEREN ZAVRŠEN …"
+                                     AutomationProperties.Name="Polje za lepljenje podataka"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                            <Button x:Name="RecognizeButton" Grid.Column="1" VerticalAlignment="Top" Click="Recognize_Click"
+                                    ToolTipService.ToolTip="Automatski prepoznaj INC i user">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE721;" FontSize="14" />
+                                    <TextBlock Text="Prepoznaj" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Grid x:Name="IdRow" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid ColumnSpacing="4" VerticalAlignment="Top">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="UserBox" Header="User" AutomationProperties.Name="User" />
+                                <Button x:Name="CopyUserButton" Grid.Column="1" Style="{StaticResource SmallCopyButton}" Click="CopyMenuValue_Click" Tag="user"
+                                        ToolTipService.ToolTip="Kopiraj user" AutomationProperties.Name="Kopiraj user">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <Grid ColumnSpacing="4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="IncBox" Header="INC broj" AutomationProperties.Name="INC broj" />
+                                    <Button x:Name="CopyIncButton" Grid.Column="1" Style="{StaticResource SmallCopyButton}" Click="CopyMenuValue_Click" Tag="inc"
+                                            ToolTipService.ToolTip="Kopiraj INC broj" AutomationProperties.Name="Kopiraj INC broj">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="IncWarningPanel" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                                    <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                    <TextBlock x:Name="IncWarningText" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <HyperlinkButton x:Name="AddIncPrefixButton" Content="Dodaj INC" Padding="2,0" FontSize="12"
+                                                     Click="AddIncPrefix_Click" Visibility="Collapsed" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid x:Name="MenuRow" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="CategoryBox" Header="Kategorija" HorizontalAlignment="Stretch" AutomationProperties.Name="Kategorija" />
+                                <Button x:Name="CopyCategoryButton" Grid.Column="1" Style="{StaticResource SmallCopyButton}" Click="CopyMenuValue_Click" Tag="category"
+                                        ToolTipService.ToolTip="Kopiraj kategoriju" AutomationProperties.Name="Kopiraj kategoriju">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <Grid Grid.Column="1" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="StatusBox" Header="Status" HorizontalAlignment="Stretch" AutomationProperties.Name="Status" />
+                                <Button x:Name="CopyStatusButton" Grid.Column="1" Style="{StaticResource SmallCopyButton}" Click="CopyMenuValue_Click" Tag="status"
+                                        ToolTipService.ToolTip="Kopiraj status" AutomationProperties.Name="Kopiraj status">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <Grid Grid.Column="2" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="CalledBox" Header="Pozvan" HorizontalAlignment="Stretch" AutomationProperties.Name="Pozvan" />
+                                <Button x:Name="CopyCalledButton" Grid.Column="1" Style="{StaticResource SmallCopyButton}" Click="CopyMenuValue_Click" Tag="called"
+                                        ToolTipService.ToolTip="Kopiraj Pozvan" AutomationProperties.Name="Kopiraj Pozvan">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ProblemBox" Header="Opis problema" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="72" AutomationProperties.Name="Opis problema" />
+                            <Button x:Name="CopyProblemButton" Grid.Column="1" Click="CopyMenuValue_Click" Tag="problem" VerticalAlignment="Top" Margin="0,28,0,0"
+                                    ToolTipService.ToolTip="Kopiraj opis problema" AutomationProperties.Name="Kopiraj opis problema">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                    <TextBlock Text="Kopiraj" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="KayakoBox" Header="Napomena za Kayako" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="72" AutomationProperties.Name="Napomena za Kayako" />
+                            <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Top" Margin="0,28,0,0">
+                                <DropDownButton x:Name="KayakoTemplatesButton" HorizontalAlignment="Stretch"
+                                                Content="Šabloni" ToolTipService.ToolTip="Ubaci šablon u napomenu za Kayako" />
+                                <Button x:Name="CopyKayakoNoteButton" Click="CopyMenuValue_Click" Tag="kayako" HorizontalAlignment="Stretch"
+                                        ToolTipService.ToolTip="Kopiraj napomenu za Kayako" AutomationProperties.Name="Kopiraj napomenu za Kayako">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                        <TextBlock Text="Kopiraj" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="PortalBox" Header="Napomena za portal" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="72" AutomationProperties.Name="Napomena za portal" />
+                            <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Top" Margin="0,28,0,0">
+                                <DropDownButton x:Name="PortalTemplatesButton" HorizontalAlignment="Stretch"
+                                                Content="Šabloni" ToolTipService.ToolTip="Ubaci šablon u napomenu za portal" />
+                                <Button x:Name="CopyPortalNoteButton" Click="CopyMenuValue_Click" Tag="portal" HorizontalAlignment="Stretch"
+                                        ToolTipService.ToolTip="Kopiraj napomenu za portal" AutomationProperties.Name="Kopiraj napomenu za portal">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                        <TextBlock Text="Kopiraj" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Dugmad na dnu -->
+                <Grid x:Name="BottomBar" Grid.Row="1" Padding="20,10,20,8" ColumnSpacing="8" RowSpacing="6"
+                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="ClearButton" Content="Clear" Click="Clear_Click" MinWidth="80" />
+                        <Button x:Name="UndoClearButton" Content="Undo Clear" Click="UndoClear_Click" MinWidth="96" IsEnabled="False" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="CopyCrmButton" Click="CopyCrm_Click" MinWidth="118" AutomationProperties.Name="Copy CRM">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon x:Name="CrmCheck" Glyph="&#xE73E;" FontSize="14" Foreground="#22C55E" Visibility="Collapsed" />
+                                <TextBlock Text="Copy CRM" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CopyKayakoButton" Click="CopyKayako_Click" MinWidth="130" AutomationProperties.Name="Copy Kayako">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon x:Name="KayakoCheck" Glyph="&#xE73E;" FontSize="14" Foreground="#22C55E" Visibility="Collapsed" />
+                                <TextBlock Text="Copy Kayako" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CopyExcelButton" Click="CopyExcel_Click" MinWidth="118" AutomationProperties.Name="Copy Excel">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon x:Name="ExcelCheck" Glyph="&#xE73E;" FontSize="14" Foreground="#22C55E" Visibility="Collapsed" />
+                                <TextBlock Text="Copy Excel" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="14">
+                        <TextBlock x:Name="SaveStatusText" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   Text="Automatski sačuvano" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CounterText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="Obrađeno: 0" VerticalAlignment="Center" />
+                        <HyperlinkButton x:Name="ResetCounterButton" Content="Reset" FontSize="12" Padding="4,0"
+                                         Click="ResetCounter_Click" ToolTipService.ToolTip="Ručni reset brojača (početak smene)" />
+                        <TextBlock x:Name="EntryStateText" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <!-- Pomoćne sekcije (Istorija, Šabloni, Statistika, Podešavanja) -->
+            <Grid x:Name="PageHost" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="8" Padding="12,10,12,4">
+                    <Button Style="{StaticResource NavIconButton}" Click="BackToEditor_Click" ToolTipService.ToolTip="Nazad na unos (Esc)"
+                            AutomationProperties.Name="Nazad na unos">
+                        <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                    </Button>
+                    <TextBlock x:Name="PageTitle" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <ContentPresenter x:Name="PageContent" Grid.Row="1" />
+            </Grid>
+
+            <!-- Kratko obaveštenje (bez modalnog prozora) -->
+            <Border x:Name="Toast" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,96"
+                    Padding="16,9" CornerRadius="8" Visibility="Collapsed" IsHitTestVisible="False"
+                    Background="{ThemeResource SystemFillColorSolidNeutralBackgroundBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon x:Name="ToastIcon" Glyph="&#xE73E;" FontSize="14" />
+                    <TextBlock x:Name="ToastText" VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,49 @@
+
+# Build files
+bin/
+obj/
+dist/
+publish/
+artifacts/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+logs/
+TestResults/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+secrets.json
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Update packages
+Releases/
+*.nupkg
+*.snupkg

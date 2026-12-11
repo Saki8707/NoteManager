@@ -1,0 +1,95 @@
+# Objavljivanje stabilne verzije: pokreće se kada se na GitHub postavi tag oblika v1.2.3.
+# Uputstvo: docs/OBJAVLJIVANJE.md
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+# Minimalne dozvole: samo sadržaj repozitorijuma (pravljenje Release-a i postavljanje fajlova).
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PACK_ID: NoteManagerApp
+  VPK_VERSION: 1.2.161
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Verzija iz taga i provera novosti
+        id: ver
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Tag mora biti oblika v1.2.3" }
+          $notes = "docs/release-notes/$version.md"
+          if (-not (Test-Path $notes)) { throw "Nedostaje fajl sa novostima: $notes" }
+          if (-not $env:UPDATE_SIGNING_KEY) { throw "Nedostaje GitHub tajna UPDATE_SIGNING_KEY (pogledaj docs/OBJAVLJIVANJE.md)" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "notes=$notes" >> $env:GITHUB_OUTPUT
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+
+      - name: Testovi
+        run: dotnet test tests/NoteManager.Tests/NoteManager.Tests.csproj -c Release
+
+      - name: Publish (self-contained)
+        run: >
+          dotnet publish src/NoteManager.App/NoteManager.App.csproj -c Release -r win-x64 --self-contained true
+          -p:Platform=x64 -p:Version=${{ steps.ver.outputs.version }} -o publish
+
+      - name: Instalacija vpk
+        run: dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+
+      - name: Preuzimanje prethodne verzije (za delta pakete)
+        shell: pwsh
+        run: vpk download github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --outputDir Releases
+        continue-on-error: true
+
+      - name: Pakovanje (Velopack)
+        shell: pwsh
+        run: >
+          vpk pack --packId $env:PACK_ID --packVersion ${{ steps.ver.outputs.version }} --packDir publish
+          --mainExe NoteManager.exe --packTitle "Note Manager" --packAuthors "Saki8707"
+          --icon src/NoteManager.App/Assets/app.ico --releaseNotes ${{ steps.ver.outputs.notes }}
+          --shortcuts Desktop,StartMenuRoot --outputDir Releases
+
+      - name: Digitalni potpis paketa
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $pkg = "Releases/$env:PACK_ID-$v-full.nupkg"
+          if (-not (Test-Path $pkg)) { throw "Nije pronađen $pkg" }
+          dotnet run --project tools/UpdateKeyTool -c Release -- sign $pkg $env:PACK_ID $v "Releases/$env:PACK_ID-$v-signature.json"
+          if ($LASTEXITCODE -ne 0) { throw "Potpisivanje nije uspelo" }
+
+      - name: Objavljivanje na GitHub Releases (prvo kao nacrt)
+        shell: pwsh
+        run: >
+          vpk upload github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}"
+          --outputDir Releases --tag ${{ github.ref_name }} --releaseName "Note Manager ${{ steps.ver.outputs.version }}"
+
+      - name: Dodavanje potpisa i objavljivanje
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          gh release upload "${{ github.ref_name }}" "Releases/$env:PACK_ID-$v-signature.json" --clobber
+          gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file "${{ steps.ver.outputs.notes }}"

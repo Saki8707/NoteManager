@@ -1,0 +1,146 @@
+# Objavljivanje novih verzija Note Manager-a
+
+Ovo uputstvo opisuje kako se objavljuje nova verzija koju korisnici dobijaju kroz automatsko ažuriranje.
+Korisnicima ne treba GitHub nalog: aplikacija preuzima ažuriranja direktno sa javne stranice
+**Releases** repozitorijuma `Saki8707/NoteManager`. U aplikaciju nije ugrađen nijedan GitHub token.
+
+---
+
+## 1. Kako sistem radi (ukratko)
+
+```
+Ti: izmeniš kod → GitHub Desktop: Commit + Push → napraviš tag v1.2.3 i pošalješ ga
+        │
+        ▼
+GitHub Actions (release.yml, ugrađeni GITHUB_TOKEN sa dozvolom contents: write)
+  1. testovi  2. build  3. Velopack paket + Setup.exe  4. digitalni potpis paketa
+  5. Release kao nacrt  6. dodaje potpis  7. objavljuje Release
+        │
+        ▼
+Aplikacija kod korisnika (na pokretanju + na svakih 6 h, ili dugme „Proveri ažuriranja“)
+  → vidi novu verziju i novosti → korisnik klikne „Ažuriraj sada“ → preuzimanje →
+  provera SHA256 i ECDSA potpisa → rezervna kopija podataka → instalacija → ponovno pokretanje
+```
+
+- **Velopack** (biblioteka + alat `vpk`) pravi instalaciju i ažuriranja. Program se instalira u
+  `%LOCALAPPDATA%\NoteManagerApp`, a podaci ostaju odvojeno u `%LOCALAPPDATA%\NoteManager`, tako da ažuriranje nikad ne dira tabove, istoriju, statistiku ni podešavanja.
+- **Potpis:** GitHub Actions potpisuje svaki paket privatnim ključem iz tajne `UPDATE_SIGNING_KEY`.
+  Aplikacija ima ugrađen javni ključ (`src/NoteManager.Core/Updates/UpdateSigningKey.cs`) i odbija svaki paket bez ispravnog potpisa — čak i ako bi neko podmetnuo fajl na GitHub.
+
+---
+
+## 2. Jednokratna priprema (radi se samo jednom)
+
+### 2.1 Tajna za potpisivanje
+Privatni ključ je napravljen na tvom računaru:
+
+```
+%USERPROFILE%\.notemanager-signing\update-signing-key.pem
+```
+
+1. Otvori `https://github.com/Saki8707/NoteManager` → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+2. **Name:** `UPDATE_SIGNING_KEY`
+3. **Secret:** otvori `update-signing-key.pem` u Notepad-u, kopiraj **ceo** sadržaj (uključujući redove `-----BEGIN PRIVATE KEY-----` i `-----END PRIVATE KEY-----`) i nalepi.
+4. **Add secret**.
+5. Napravi **rezervnu kopiju** fajla `update-signing-key.pem` na bezbedno mesto (npr. USB ili menadžer lozinki).
+   - Ključ **nikada** ne stavljaj u repozitorijum, OneDrive deljene foldere ili poruke.
+   - Ako se ključ izgubi, postojeće instalacije više ne mogu da prime ažuriranje automatski — korisnici bi morali ručno da instaliraju novi Setup.exe (vidi odeljak 6).
+
+### 2.2 Dozvole za GitHub Actions
+**Settings** → **Actions** → **General** → **Workflow permissions**: ostavi podrazumevano **Read repository contents** — workflow za objavljivanje sam traži `contents: write` samo za sebe (minimalna dozvola).
+
+### 2.3 Prva instalacija kod korisnika
+Posle prve objave (verzija 1.1.0) svi korisnici jednom instaliraju:
+
+```
+https://github.com/Saki8707/NoteManager/releases/latest/download/NoteManagerApp-win-Setup.exe
+```
+
+Ovaj link uvek vodi na najnoviju verziju. Ako je na računaru stara instalacija (Install.cmd), ona se uklanja automatski, a podaci ostaju.
+Windows može prikazati „Windows protected your PC“ (SmartScreen) jer Setup.exe nije potpisan komercijalnim sertifikatom: **More info → Run anyway**.
+
+---
+
+## 3. Objavljivanje nove verzije (svaki put)
+
+Primer za verziju **1.2.0**.
+
+1. **Izmeni kod** i proveri lokalno:
+   ```powershell
+   .\build.ps1
+   ```
+2. **Upiši broj verzije** u `src/NoteManager.App/NoteManager.App.csproj`:
+   ```xml
+   <Version>1.2.0</Version>
+   ```
+   Verzija mora biti veća od prethodne (1.1.0 → 1.1.1 za ispravke, 1.2.0 za nove funkcije, 2.0.0 za velike promene).
+3. **Napiši novosti** u novom fajlu `docs/release-notes/1.2.0.md` (Markdown). Ovaj tekst korisnici vide u aplikaciji pre ažuriranja. Primer:
+   ```markdown
+   ## Novo u verziji 1.2.0
+   - Dodat filter po datumu u istoriji.
+   - Ispravljeno kopiranje praznog INC broja.
+   ```
+4. **GitHub Desktop:** Commit (`Verzija 1.2.0`) → **Push origin**.
+5. **Napravi tag** (pokreće objavljivanje):
+   - GitHub Desktop: **History** → desni klik na poslednji commit → **Create Tag…** → `v1.2.0` → **Create** → **Push origin** (tag se šalje zajedno).
+   - ili na webu: **Releases** → **Draft a new release** se NE koristi — samo tag; workflow sam pravi Release.
+6. **Prati build:** `https://github.com/Saki8707/NoteManager/actions` → workflow **Release** (traje ~10–15 min).
+   Zeleno = verzija je objavljena na `https://github.com/Saki8707/NoteManager/releases`.
+7. Korisnici dobijaju obaveštenje „Dostupna je nova verzija“ najkasnije za 6 sati ili pri sledećem pokretanju; mogu odmah kliknuti **Podešavanja → Ažuriranja → Proveri ažuriranja**.
+
+Pravila za tag: tačno `v` + tri broja (`v1.2.0`). Tag `v1.2` ili `1.2.0` neće pokrenuti objavljivanje.
+
+---
+
+## 4. Šta se objavljuje u Release-u
+
+| Fajl | Namena |
+|---|---|
+| `NoteManagerApp-win-Setup.exe` | instalacija za nove korisnike (bez admin prava) |
+| `NoteManagerApp-<verzija>-full.nupkg` | pun paket za ažuriranje |
+| `NoteManagerApp-<verzija>-delta.nupkg` | manji paket sa razlikama u odnosu na prethodnu verziju |
+| `NoteManagerApp-<verzija>-signature.json` | digitalni potpis paketa (ECDSA P-256) |
+| `releases.win.json`, `assets.win.json`, `RELEASES` | spisak verzija za Velopack |
+| `NoteManagerApp-win-Portable.zip` | verzija bez instalacije (ne ažurira se automatski) |
+
+Ne briši i ne menjaj ove fajlove ručno.
+
+---
+
+## 5. Kada nešto ne uspe
+
+| Problem | Rešenje |
+|---|---|
+| Workflow pada na „Nedostaje fajl sa novostima“ | Dodaj `docs/release-notes/<verzija>.md`, commit, obriši tag (GitHub Desktop: desni klik na tag → Delete) i napravi ga ponovo. |
+| „Nedostaje GitHub tajna UPDATE_SIGNING_KEY“ | Uradi odeljak 2.1. |
+| „UPDATE_SIGNING_KEY ne odgovara javnom ključu“ | U tajnu je nalepljen pogrešan ključ — nalepi ponovo sadržaj `update-signing-key.pem`. |
+| Testovi padaju | Ispravi kod; Release se ne objavljuje dok testovi ne prođu. |
+| Release ostao kao **Draft** | Neki korak posle pakovanja nije uspeo; pogledaj log, obriši nacrt i tag, pa ponovi. Korisnici nacrte ne vide. |
+| Korisnik prijavi „Ažuriranje je odbijeno: … potpis …“ | Paket nije potpisan ispravnim ključem — ne instalira se ništa. Proveri tajnu i objavi novu verziju (npr. 1.2.1). |
+| Nova verzija ima grešku | Objavi ispravku kao **višu** verziju (npr. 1.2.1). Automatsko vraćanje na nižu verziju je namerno isključeno. Hitno: korisnik može da instalira stariji Setup.exe sa stranice Releases (podaci ostaju). |
+
+### Rezervne kopije i povratak podataka
+Pre svakog ažuriranja aplikacija pravi kopiju u
+`%LOCALAPPDATA%\NoteManager\backups\pre-update-<stara>-to-<nova>-<vreme>\` (poslednje 3).
+Povratak: zatvori Note Manager (tray → Izlaz), kopiraj `notemanager.db`, `settings.json` i `key.dat` iz rezervne kopije u `%LOCALAPPDATA%\NoteManager` (preko postojećih), pa pokreni aplikaciju.
+
+Ako primena ažuriranja ne uspe (npr. nestanak struje), Velopack ostavlja i pokreće prethodnu verziju.
+
+---
+
+## 6. Zamena ključa za potpisivanje (samo ako je ključ izgubljen ili ugrožen)
+
+```powershell
+dotnet run --project tools/UpdateKeyTool -- generate "$env:USERPROFILE\.notemanager-signing\novi-kljuc.pem" src\NoteManager.Core\Updates\UpdateSigningKey.cs
+```
+Zatim: zameni tajnu `UPDATE_SIGNING_KEY` novim ključem, objavi novu verziju.
+Ako je stari ključ **izgubljen**, postojeće instalacije ne prihvataju pakete potpisane novim ključem — korisnici moraju jednom ručno da pokrenu novi Setup.exe (podaci ostaju).
+Ako je stari ključ **ugrožen** (neko ga je video), odmah ga zameni i obavesti korisnike.
+
+---
+
+## 7. Ograničenja
+
+- **GitHub API limit:** provera ažuriranja koristi javni GitHub API (60 zahteva na sat po IP adresi). Ako mnogo računara iza iste mrežne adrese proverava u istom satu, neka provera može privremeno da ne uspe — aplikacija tiho pokušava ponovo kasnije.
+- **SmartScreen:** Setup.exe nije potpisan Authenticode sertifikatom (plaća se). Workflow ima mesto za to (`vpk pack --signParams`), ako firma kasnije obezbedi sertifikat.
+- Automatsko ažuriranje radi samo za instalaciju preko `NoteManagerApp-win-Setup.exe` (ne za Portable.zip ni staru Install.cmd instalaciju).
