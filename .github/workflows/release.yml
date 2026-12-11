@@ -1,6 +1,12 @@
 # Objavljivanje stabilne verzije: pokreće se kada se na GitHub postavi tag oblika v1.2.3.
 # Probno pokretanje (bez objave): Actions → Release → Run workflow → upiši verziju.
 #   Pravi i potpisuje pakete i čuva ih kao artefakt workflow-a; Release se NE pravi.
+#
+# Dva odvojena posla (minimalne dozvole):
+#   package — build, testovi, pakovanje i POTPIS. Ima pristup tajni UPDATE_SIGNING_KEY (okruženje
+#             "release", uz odobrenje vlasnika), ali samo dozvolu za ČITANJE repozitorijuma.
+#   publish — postavlja već potpisane fajlove na GitHub Releases. Ima dozvolu za PISANJE, ali
+#             NEMA pristup ključu za potpis. Ne pokreće se pri probnom pokretanju.
 # Uputstvo: docs/OBJAVLJIVANJE.md
 name: Release
 
@@ -14,9 +20,8 @@ on:
         required: true
         default: '1.1.0'
 
-# Minimalne dozvole: samo sadržaj repozitorijuma (pravljenje Release-a i postavljanje fajlova).
-permissions:
-  contents: write
+# Podrazumevano bez ikakvih dozvola; svaki posao traži samo ono što mu treba.
+permissions: {}
 
 concurrency:
   group: release
@@ -28,14 +33,23 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 
 jobs:
-  release:
+  package:
     runs-on: windows-latest
     timeout-minutes: 60
     # Okruženje "release": tajna UPDATE_SIGNING_KEY je dostupna tek kada vlasnik odobri pokretanje
-    # (Settings → Environments → release → Required reviewers). Uputstvo: docs/OBJAVLJIVANJE.md
+    # (Settings → Environments → release → Required reviewers).
     environment: release
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      notes: ${{ steps.ver.outputs.notes }}
+      dry: ${{ steps.ver.outputs.dry }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -81,7 +95,7 @@ jobs:
         shell: pwsh
         env:
           GH_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOKEN: ${{ github.token }}
         run: vpk download github --repoUrl $env:GH_REPO_URL --token $env:TOKEN --outputDir Releases
         continue-on-error: true
 
@@ -106,37 +120,72 @@ jobs:
           dotnet run --project tools/UpdateKeyTool -c Release --no-build -- verify $pkg "Releases/$env:PACK_ID-$env:VERSION-signature.json"
           if ($LASTEXITCODE -ne 0) { throw "Provera potpisa nije uspela" }
 
-      - name: Probno pokretanje — čuvanje paketa kao artefakta (bez objave)
-        if: steps.ver.outputs.dry == 'true'
+      - name: Čuvanje potpisanih paketa
         uses: actions/upload-artifact@v7
         with:
-          name: NoteManager-${{ steps.ver.outputs.version }}-proba
+          name: ${{ steps.ver.outputs.dry == 'true' && format('NoteManager-{0}-proba', steps.ver.outputs.version) || 'release-files' }}
           path: Releases/
           retention-days: 7
           if-no-files-found: error
 
+  publish:
+    needs: package
+    if: needs.package.outputs.dry != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # Bez okruženja "release" → ovaj posao NE vidi ključ za potpis.
+    permissions:
+      contents: write
+    steps:
+      - name: Preuzimanje potpisanih paketa
+        uses: actions/download-artifact@v8
+        with:
+          name: release-files
+          path: Releases
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Instalacija vpk
+        shell: pwsh
+        run: |
+          dotnet tool install -g vpk --version $env:VPK_VERSION
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+
+      - name: Provera da je potpis prisutan
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          foreach ($f in "Releases/$env:PACK_ID-$env:VERSION-full.nupkg", "Releases/$env:PACK_ID-$env:VERSION-signature.json", "Releases/releases.win.json", "Releases/$env:PACK_ID-win-Setup.exe") {
+            if (-not (Test-Path $f)) { throw "Nedostaje $f" }
+          }
+
       - name: Objavljivanje na GitHub Releases (prvo kao nacrt)
-        if: steps.ver.outputs.dry != 'true'
         shell: pwsh
         env:
           GH_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          VERSION: ${{ steps.ver.outputs.version }}
+          TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: >
           vpk upload github --repoUrl $env:GH_REPO_URL --token $env:TOKEN
           --outputDir Releases --tag $env:TAG --releaseName "Note Manager $env:VERSION"
 
       - name: Dodavanje potpisa i objavljivanje
-        if: steps.ver.outputs.dry != 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          VERSION: ${{ steps.ver.outputs.version }}
-          NOTES: ${{ steps.ver.outputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.package.outputs.tag }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
+          $notes = "Releases/notes.md"
+          (Get-Content "Releases/releases.win.json" -Raw | ConvertFrom-Json).Assets |
+            Where-Object { $_.Version -eq $env:VERSION -and $_.Type -eq 'Full' } |
+            Select-Object -First 1 -ExpandProperty NotesMarkdown | Set-Content $notes -Encoding utf8
           gh release upload $env:TAG "Releases/$env:PACK_ID-$env:VERSION-signature.json" --clobber
           if ($LASTEXITCODE -ne 0) { throw "Postavljanje potpisa nije uspelo" }
-          gh release edit $env:TAG --draft=false --latest --notes-file $env:NOTES
+          gh release edit $env:TAG --draft=false --latest --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw "Objavljivanje nije uspelo" }

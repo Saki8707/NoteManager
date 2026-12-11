@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using NoteManager.Core.Install;
 
 namespace NoteManager.App.Services;
 
@@ -8,9 +9,24 @@ namespace NoteManager.App.Services;
 /// </summary>
 internal static class InstallHooks
 {
-    private static string LegacyDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "NoteManager");
-    private const string LegacyUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NoteManager";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    public static LegacyInstallMigration CreateMigration() => new()
+    {
+        LegacyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "NoteManager"),
+        DataDir = AppServices.DataDir,
+        ShortcutPaths = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Note Manager.lnk"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Note Manager.lnk"),
+        },
+        CurrentExeDir = Path.GetDirectoryName(Environment.ProcessPath),
+        IsRunning = exe => System.Diagnostics.Process.GetProcessesByName("NoteManager").Any(p =>
+        {
+            try { return string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }),
+    };
 
     /// <summary>
     /// Prelazak sa stare instalacije (Install.cmd) na Setup.exe: uklanja stari program, njegov unos u
@@ -20,26 +36,10 @@ internal static class InstallHooks
     {
         try
         {
-            var legacyExe = Path.Combine(LegacyDir, "NoteManager.exe");
-            // stara verzija je još pokrenuta → ne diraj je sada (pokušaće se pri sledećem pokretanju)
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("NoteManager"))
-            {
-                try { if (string.Equals(p.MainModule?.FileName, legacyExe, StringComparison.OrdinalIgnoreCase)) return; }
-                catch { }
-            }
-            foreach (var lnk in new[]
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Note Manager.lnk"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Note Manager.lnk"),
-            })
-            {
-                if (File.Exists(lnk) && string.Equals(ShortcutTarget(lnk), legacyExe, StringComparison.OrdinalIgnoreCase))
-                    File.Delete(lnk);
-            }
-            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall", true))
-                if (k?.OpenSubKey("NoteManager") != null) k.DeleteSubKeyTree("NoteManager", false);
-            if (Directory.Exists(LegacyDir) && !string.Equals(Path.GetDirectoryName(Environment.ProcessPath), LegacyDir, StringComparison.OrdinalIgnoreCase))
-                Directory.Delete(LegacyDir, true);
+            var m = CreateMigration();
+            if (!Directory.Exists(m.LegacyDir)) return;
+            var r = m.Run();
+            if (r.Skipped) Log.Error("legacy-migration-skipped", new InvalidOperationException(r.SkipReason));
         }
         catch (Exception ex) { Log.Error("legacy-migration", ex); }
     }
@@ -53,18 +53,5 @@ internal static class InstallHooks
             if (key?.GetValue("NoteManager") != null) key.DeleteValue("NoteManager", false);
         }
         catch (Exception ex) { Log.Error("uninstall-hook", ex); }
-    }
-
-    private static string? ShortcutTarget(string lnk)
-    {
-        try
-        {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            if (t == null) return null;
-            dynamic shell = Activator.CreateInstance(t)!;
-            dynamic sc = shell.CreateShortcut(lnk);
-            return (string)sc.TargetPath;
-        }
-        catch { return null; }
     }
 }

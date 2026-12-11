@@ -38,8 +38,16 @@ Privatni ključ je napravljen na tvom računaru:
 %USERPROFILE%\.notemanager-signing\update-signing-key.pem
 ```
 
-Tajna se čuva u GitHub **okruženju `release`** (Release workflow ima `environment: release`), tako da je
-dostupna tek kada ti odobriš pokretanje.
+Tajna se čuva u GitHub **okruženju `release`** (posao `package` u Release workflow-u ima `environment: release`),
+tako da je dostupna tek kada ti odobriš pokretanje. Posao `publish`, koji jedini sme da piše u repozitorijum,
+nema pristup ključu.
+
+> **Dostupnost (GitHub Free):** okruženja, tajne okruženja, *Required reviewers* i pravila za grane/tagove
+> rade **samo u javnim repozitorijumima**. Na Pro/Team planu tajne okruženja rade i u privatnim, ali
+> *Required reviewers* i dalje samo u javnim. Zato se okruženje podešava **posle** prebacivanja na Public.
+> Plan proveriš na github.com → profil → **Settings → Billing and plans**.
+
+**Redosled (ne briši stari secret dok novi ne proradi):**
 
 1. Otvori `https://github.com/Saki8707/NoteManager` → **Settings** → **Environments** → **New environment** → ime `release` → **Configure environment**.
 2. **Required reviewers** → čekiraj → dodaj `Saki8707` → **Save protection rules**.
@@ -50,8 +58,11 @@ dostupna tek kada ti odobriš pokretanje.
    Get-Content "$env:USERPROFILE\.notemanager-signing\update-signing-key.pem" -Raw | Set-Clipboard
    ```
    pa **Ctrl+V** → **Add secret** → obriši clipboard (`Set-Clipboard -Value " "`, i **Win+V → Clear all**).
-5. U **Settings → Secrets and variables → Actions** obriši stari `UPDATE_SIGNING_KEY` iz **Repository secrets** (da tajna postoji samo u okruženju).
-6. Napravi **rezervnu kopiju** fajla `update-signing-key.pem` na bezbedno mesto (npr. USB ili menadžer lozinki).
+5. **Provera:** pokreni probni Release (odeljak 2.4). Mora da čeka odobrenje, a posle odobrenja da prođe zeleno.
+   Ako ne prođe, ništa ne briši — stari secret i dalje radi.
+6. Tek posle uspešne probe: **Settings → Secrets and variables → Actions** → obriši `UPDATE_SIGNING_KEY` iz
+   **Repository secrets**, pa ponovi probu (sada sigurno koristi tajnu iz okruženja).
+7. Napravi **rezervnu kopiju** fajla `update-signing-key.pem` na bezbedno mesto (npr. USB ili menadžer lozinki).
    - Ključ **nikada** ne stavljaj u repozitorijum, OneDrive deljene foldere ili poruke.
    - Ako se ključ izgubi, postojeće instalacije više ne mogu da prime ažuriranje automatski — korisnici bi morali ručno da instaliraju novi Setup.exe (vidi odeljak 6).
 
@@ -65,7 +76,16 @@ Posle prve objave (verzija 1.1.0) svi korisnici jednom instaliraju:
 https://github.com/Saki8707/NoteManager/releases/latest/download/NoteManagerApp-win-Setup.exe
 ```
 
-Ovaj link uvek vodi na najnoviju verziju. Ako je na računaru stara instalacija (Install.cmd), ona se uklanja automatski, a podaci ostaju.
+Ovaj link uvek vodi na najnoviju verziju.
+
+**Prelazak sa stare instalacije (Install.cmd):**
+1. Pre pokretanja Setup.exe **zatvori staru verziju** (ikonica pored sata → **Izlaz**). Ako je stara verzija
+   pokrenuta, nova se ne otvara (dozvoljena je samo jedna instanca) i stara instalacija ostaje do sledećeg pokretanja.
+2. Pokreni `NoteManagerApp-win-Setup.exe`. Nova verzija se instalira u `%LOCALAPPDATA%\NoteManagerApp`.
+3. Pri prvom pokretanju nova verzija sama uklanja: stari program (`%LOCALAPPDATA%\Programs\NoteManager`),
+   njegov unos u *Settings → Apps* i prečice koje pokazuju na stari program. Prečice nove verzije ostaju.
+4. Podaci (`%LOCALAPPDATA%\NoteManager`: tabovi, istorija, statistika, šabloni, podešavanja, ključ) se **ne diraju**
+   i nova verzija ih odmah koristi. Ako je bilo uključeno automatsko pokretanje sa Windowsom, putanja se osvežava.
 Windows može prikazati „Windows protected your PC“ (SmartScreen) jer Setup.exe nije potpisan komercijalnim sertifikatom: **More info → Run anyway**.
 
 ### 2.4 Probno pokretanje (bez objave)
