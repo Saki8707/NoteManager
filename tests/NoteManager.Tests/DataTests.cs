@@ -242,7 +242,7 @@ public class EntryLogicTests
 
         foreach (var k in CopyKindNames.All) MarkCopied(t, k, _f);
         t.Fields.User = "x.y"; // sva tri
-        Assert.False(CopyKindNames.All.Any(k => EntryLogic.IndicatorOn(t, k, _f)));
+        Assert.DoesNotContain(CopyKindNames.All, k => EntryLogic.IndicatorOn(t, k, _f));
 
         foreach (var k in CopyKindNames.All) MarkCopied(t, k, _f);
         t.Fields.Paste = "nesto"; // polje za lepljenje ne utiče
