@@ -356,7 +356,7 @@ public class ConfigTests : IDisposable
         Assert.Empty(r.Errors);
         Assert.NotNull(r.Settings);
         Assert.Equal(FormatEngine.DefaultCrm, r.Settings!.Formats.Crm);
-        Assert.Equal(11, r.Settings.Menus.Categories.Count);
+        Assert.Equal(10, r.Settings.Menus.Categories.Count);
     }
 
     [Theory]
@@ -404,7 +404,7 @@ public class ConfigTests : IDisposable
     public void Defaults_match_spec()
     {
         var s = new AppSettings();
-        Assert.Equal(new[] { "HD", "TP", "NET", "IPTV", "VOIP", "NET+IPTV", "NET+VOIP", "IPTV+VOIP", "NZT", "Telekom", "Korisnik" }, s.Menus.Categories);
+        Assert.Equal(new[] { "HD", "TP", "NET", "IPTV", "VOIP", "NET+IPTV", "NET+VOIP", "IPTV+VOIP", "NZT", "Korisnik" }, s.Menus.Categories);
         Assert.Equal(new[] { "Resen", "In progress", "Pozvati", "Druga smena", "Izdat teren", "PRESEK" }, s.Menus.Statuses);
         Assert.Equal(new[] { "Da" }, s.Menus.Called);
         Assert.Equal(1, s.Storage.RetentionDays);

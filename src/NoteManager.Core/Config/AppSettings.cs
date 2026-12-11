@@ -31,7 +31,7 @@ public sealed class GeneralSettings
 public sealed class MenuSettings
 {
     public static readonly string[] DefaultCategories =
-        { "HD", "TP", "NET", "IPTV", "VOIP", "NET+IPTV", "NET+VOIP", "IPTV+VOIP", "NZT", "Telekom", "Korisnik" };
+        { "HD", "TP", "NET", "IPTV", "VOIP", "NET+IPTV", "NET+VOIP", "IPTV+VOIP", "NZT", "Korisnik" };
     public static readonly string[] DefaultStatuses =
         { "Resen", "In progress", "Pozvati", "Druga smena", "Izdat teren", "PRESEK" };
     public static readonly string[] DefaultCalled = { "Da" };
