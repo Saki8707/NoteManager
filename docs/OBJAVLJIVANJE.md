@@ -59,6 +59,15 @@ https://github.com/Saki8707/NoteManager/releases/latest/download/NoteManagerApp-
 Ovaj link uvek vodi na najnoviju verziju. Ako je na računaru stara instalacija (Install.cmd), ona se uklanja automatski, a podaci ostaju.
 Windows može prikazati „Windows protected your PC“ (SmartScreen) jer Setup.exe nije potpisan komercijalnim sertifikatom: **More info → Run anyway**.
 
+### 2.4 Probno pokretanje (bez objave)
+Pre prve objave (i kad god menjaš workflow) proveri ceo postupak bez objavljivanja:
+
+1. **Actions** → levo **Release** → desno **Run workflow** → grana `main`, verzija npr. `1.1.0` → **Run workflow**.
+2. Workflow uradi testove, build, Velopack pakovanje, potpis i proveru potpisa, ali **ne pravi Release i ne dira tagove**.
+3. Na kraju, na stranici pokretanja pod **Artifacts** stoji `NoteManager-1.1.0-proba` (Setup.exe, paketi, potpis), dostupan 7 dana — za probnu instalaciju na jednom računaru.
+
+Fajl `docs/release-notes/<verzija>.md` mora postojati i za probu.
+
 ---
 
 ## 3. Objavljivanje nove verzije (svaki put)

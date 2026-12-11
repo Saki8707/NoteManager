@@ -43,6 +43,14 @@ secrets.json
 Thumbs.db
 Desktop.ini
 
+# Lokalni podaci aplikacije (ako se slučajno kopiraju u projekat)
+key.dat
+settings.json
+settings.json.*
+backups/
+*.damaged-*
+*.corrupt-*
+
 # Update packages
 Releases/
 *.nupkg

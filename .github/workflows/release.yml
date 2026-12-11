@@ -1,10 +1,18 @@
 # Objavljivanje stabilne verzije: pokreće se kada se na GitHub postavi tag oblika v1.2.3.
+# Probno pokretanje (bez objave): Actions → Release → Run workflow → upiši verziju.
+#   Pravi i potpisuje pakete i čuva ih kao artefakt workflow-a; Release se NE pravi.
 # Uputstvo: docs/OBJAVLJIVANJE.md
 name: Release
 
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Verzija za probu (npr. 1.1.0) — ništa se ne objavljuje'
+        required: true
+        default: '1.1.0'
 
 # Minimalne dozvole: samo sadržaj repozitorijuma (pravljenje Release-a i postavljanje fajlova).
 permissions:
@@ -30,19 +38,26 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Verzija iz taga i provera novosti
+      - name: Verzija, režim i provera novosti
         id: ver
         shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          HAS_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Tag mora biti oblika v1.2.3" }
+          $dry = $env:EVENT -eq 'workflow_dispatch'
+          $version = if ($dry) { $env:INPUT_VERSION.Trim() } else { $env:REF_NAME.TrimStart('v') }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Verzija mora biti oblika 1.2.3 (tag v1.2.3)" }
           $notes = "docs/release-notes/$version.md"
           if (-not (Test-Path $notes)) { throw "Nedostaje fajl sa novostima: $notes" }
-          if (-not $env:UPDATE_SIGNING_KEY) { throw "Nedostaje GitHub tajna UPDATE_SIGNING_KEY (pogledaj docs/OBJAVLJIVANJE.md)" }
+          if ($env:HAS_KEY -ne 'true') { throw "Nedostaje GitHub tajna UPDATE_SIGNING_KEY (pogledaj docs/OBJAVLJIVANJE.md)" }
           "version=$version" >> $env:GITHUB_OUTPUT
           "notes=$notes" >> $env:GITHUB_OUTPUT
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "dry=$($dry.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if ($dry) { "::notice::PROBNO POKRETANJE - paketi se prave i potpisuju, ali se ništa ne objavljuje." }
 
       - name: Testovi
         run: dotnet test tests/NoteManager.Tests/NoteManager.Tests.csproj -c Release
@@ -53,11 +68,18 @@ jobs:
           -p:Platform=x64 -p:Version=${{ steps.ver.outputs.version }} -o publish
 
       - name: Instalacija vpk
-        run: dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+        shell: pwsh
+        run: |
+          dotnet tool install -g vpk --version $env:VPK_VERSION
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
 
       - name: Preuzimanje prethodne verzije (za delta pakete)
+        if: steps.ver.outputs.dry != 'true'
         shell: pwsh
-        run: vpk download github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --outputDir Releases
+        env:
+          GH_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: vpk download github --repoUrl $env:GH_REPO_URL --token $env:TOKEN --outputDir Releases
         continue-on-error: true
 
       - name: Pakovanje (Velopack)
@@ -72,24 +94,46 @@ jobs:
         shell: pwsh
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          $pkg = "Releases/$env:PACK_ID-$v-full.nupkg"
+          $pkg = "Releases/$env:PACK_ID-$env:VERSION-full.nupkg"
           if (-not (Test-Path $pkg)) { throw "Nije pronađen $pkg" }
-          dotnet run --project tools/UpdateKeyTool -c Release -- sign $pkg $env:PACK_ID $v "Releases/$env:PACK_ID-$v-signature.json"
+          dotnet run --project tools/UpdateKeyTool -c Release -- sign $pkg $env:PACK_ID $env:VERSION "Releases/$env:PACK_ID-$env:VERSION-signature.json"
           if ($LASTEXITCODE -ne 0) { throw "Potpisivanje nije uspelo" }
+          dotnet run --project tools/UpdateKeyTool -c Release --no-build -- verify $pkg "Releases/$env:PACK_ID-$env:VERSION-signature.json"
+          if ($LASTEXITCODE -ne 0) { throw "Provera potpisa nije uspela" }
+
+      - name: Probno pokretanje — čuvanje paketa kao artefakta (bez objave)
+        if: steps.ver.outputs.dry == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: NoteManager-${{ steps.ver.outputs.version }}-proba
+          path: Releases/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Objavljivanje na GitHub Releases (prvo kao nacrt)
+        if: steps.ver.outputs.dry != 'true'
         shell: pwsh
+        env:
+          GH_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: >
-          vpk upload github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}"
-          --outputDir Releases --tag ${{ github.ref_name }} --releaseName "Note Manager ${{ steps.ver.outputs.version }}"
+          vpk upload github --repoUrl $env:GH_REPO_URL --token $env:TOKEN
+          --outputDir Releases --tag $env:TAG --releaseName "Note Manager $env:VERSION"
 
       - name: Dodavanje potpisa i objavljivanje
+        if: steps.ver.outputs.dry != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          NOTES: ${{ steps.ver.outputs.notes }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          gh release upload "${{ github.ref_name }}" "Releases/$env:PACK_ID-$v-signature.json" --clobber
-          gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file "${{ steps.ver.outputs.notes }}"
+          gh release upload $env:TAG "Releases/$env:PACK_ID-$env:VERSION-signature.json" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Postavljanje potpisa nije uspelo" }
+          gh release edit $env:TAG --draft=false --latest --notes-file $env:NOTES
+          if ($LASTEXITCODE -ne 0) { throw "Objavljivanje nije uspelo" }

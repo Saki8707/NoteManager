@@ -106,7 +106,20 @@ internal sealed class UpdateService
             var sigUrl = $"{RepoUrl}/releases/download/v{version}/{UpdateSignature.SignatureAssetName(PackageId, version)}";
             SignatureDocument? doc = null;
             try { doc = UpdateSignature.ParseDocument(await Http.GetStringAsync(sigUrl)); }
-            catch (HttpRequestException) { /* doc ostaje null → odbijeno */ }
+            catch (HttpRequestException ex) when (ex.StatusCode is null || (int)ex.StatusCode >= 500 || ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                // problem sa vezom ili GitHub-om, a ne nedostajući potpis: ništa se ne instalira, pokušati kasnije
+                TryDelete(path);
+                Log.Error("update-signature-download", ex);
+                return "Potpis ažuriranja nije mogao da se preuzme (veza sa GitHub-om). Ništa nije instalirano — pokušajte ponovo kasnije.";
+            }
+            catch (TaskCanceledException ex)
+            {
+                TryDelete(path);
+                Log.Error("update-signature-download", ex);
+                return "Preuzimanje potpisa je isteklo (veza sa GitHub-om). Ništa nije instalirano — pokušajte ponovo kasnije.";
+            }
+            catch (HttpRequestException) { /* 404 i slično: potpis ne postoji → doc ostaje null → odbijeno */ }
             var err = UpdateSignature.VerifyPackage(path, asset.PackageId, version, asset.SHA256, doc, UpdateSigningKey.PublicKey);
             if (err != null)
             {
