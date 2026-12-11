@@ -31,6 +31,9 @@ jobs:
   release:
     runs-on: windows-latest
     timeout-minutes: 60
+    # Okruženje "release": tajna UPDATE_SIGNING_KEY je dostupna tek kada vlasnik odobri pokretanje
+    # (Settings → Environments → release → Required reviewers). Uputstvo: docs/OBJAVLJIVANJE.md
+    environment: release
     steps:
       - uses: actions/checkout@v7
 

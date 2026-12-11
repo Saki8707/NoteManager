@@ -38,11 +38,20 @@ Privatni ključ je napravljen na tvom računaru:
 %USERPROFILE%\.notemanager-signing\update-signing-key.pem
 ```
 
-1. Otvori `https://github.com/Saki8707/NoteManager` → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
-2. **Name:** `UPDATE_SIGNING_KEY`
-3. **Secret:** otvori `update-signing-key.pem` u Notepad-u, kopiraj **ceo** sadržaj (uključujući redove `-----BEGIN PRIVATE KEY-----` i `-----END PRIVATE KEY-----`) i nalepi.
-4. **Add secret**.
-5. Napravi **rezervnu kopiju** fajla `update-signing-key.pem` na bezbedno mesto (npr. USB ili menadžer lozinki).
+Tajna se čuva u GitHub **okruženju `release`** (Release workflow ima `environment: release`), tako da je
+dostupna tek kada ti odobriš pokretanje.
+
+1. Otvori `https://github.com/Saki8707/NoteManager` → **Settings** → **Environments** → **New environment** → ime `release` → **Configure environment**.
+2. **Required reviewers** → čekiraj → dodaj `Saki8707` → **Save protection rules**.
+   (Na besplatnom planu ova opcija postoji samo za javne repozitorijume — podesi je odmah posle prebacivanja na Public.)
+3. **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule**: tag `v*`, pa još jedno pravilo: grana `main` (za probno pokretanje).
+4. **Environment secrets** → **Add environment secret** → **Name:** `UPDATE_SIGNING_KEY` → **Value:** kopiraj ključ u clipboard bez prikazivanja:
+   ```powershell
+   Get-Content "$env:USERPROFILE\.notemanager-signing\update-signing-key.pem" -Raw | Set-Clipboard
+   ```
+   pa **Ctrl+V** → **Add secret** → obriši clipboard (`Set-Clipboard -Value " "`, i **Win+V → Clear all**).
+5. U **Settings → Secrets and variables → Actions** obriši stari `UPDATE_SIGNING_KEY` iz **Repository secrets** (da tajna postoji samo u okruženju).
+6. Napravi **rezervnu kopiju** fajla `update-signing-key.pem` na bezbedno mesto (npr. USB ili menadžer lozinki).
    - Ključ **nikada** ne stavljaj u repozitorijum, OneDrive deljene foldere ili poruke.
    - Ako se ključ izgubi, postojeće instalacije više ne mogu da prime ažuriranje automatski — korisnici bi morali ručno da instaliraju novi Setup.exe (vidi odeljak 6).
 
@@ -93,7 +102,9 @@ Primer za verziju **1.2.0**.
 5. **Napravi tag** (pokreće objavljivanje):
    - GitHub Desktop: **History** → desni klik na poslednji commit → **Create Tag…** → `v1.2.0` → **Create** → **Push origin** (tag se šalje zajedno).
    - ili na webu: **Releases** → **Draft a new release** se NE koristi — samo tag; workflow sam pravi Release.
-6. **Prati build:** `https://github.com/Saki8707/NoteManager/actions` → workflow **Release** (traje ~10–15 min).
+6. **Odobri i prati build:** `https://github.com/Saki8707/NoteManager/actions` → workflow **Release** čeka odobrenje
+   („Waiting for review: release“) → **Review deployments** → čekiraj `release` → **Approve and deploy** (traje ~10–15 min).
+   Isto važi i za probno pokretanje.
    Zeleno = verzija je objavljena na `https://github.com/Saki8707/NoteManager/releases`.
 7. Korisnici dobijaju obaveštenje „Dostupna je nova verzija“ najkasnije za 6 sati ili pri sledećem pokretanju; mogu odmah kliknuti **Podešavanja → Ažuriranja → Proveri ažuriranja**.
 
