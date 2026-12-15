@@ -23,7 +23,29 @@ public sealed class LegacyInstallMigration
     public Func<string, bool> IsRunning { get; init; } = _ => false;
     public Func<string, string?> ShortcutTarget { get; init; } = ReadShortcutTarget;
 
-    public sealed record Result(bool Skipped, string? SkipReason, bool RemovedDir, List<string> RemovedShortcuts, bool RemovedUninstallKey);
+    public sealed record Result(bool Skipped, string? SkipReason, bool RemovedDir, List<string> RemovedShortcuts, bool RemovedUninstallKey)
+    {
+        /// <summary>Greška pri brisanju unosa iz „Aplikacija“ (ako je bilo), da bi se upisala u dnevnik.</summary>
+        public Exception? RegistryError { get; init; }
+        public Exception? DirectoryError { get; init; }
+    }
+
+    /// <summary>
+    /// Da li ima šta da se ukloni: stari program ILI unos stare instalacije u „Aplikacijama“.
+    /// (Unos može ostati i kada je folder već obrisan, pa se proverava odvojeno.)
+    /// </summary>
+    public bool HasLegacyLeftovers()
+    {
+        if (File.Exists(Path.Combine(LegacyDir, "NoteManager.exe"))) return true;
+        try
+        {
+            using var sub = Registry.CurrentUser.OpenSubKey(UninstallParentKey + "\\" + UninstallKeyName);
+            var loc = sub?.GetValue("InstallLocation") as string;
+            return sub != null && loc != null &&
+                   string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetFullPath(LegacyDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
 
     public string LegacyExe => Path.Combine(LegacyDir, "NoteManager.exe");
 
@@ -58,27 +80,35 @@ public sealed class LegacyInstallMigration
         }
 
         bool removedKey = false;
+        Exception? regError = null;
         try
         {
-            using var parent = Registry.CurrentUser.OpenSubKey(UninstallParentKey, writable: true);
-            using var sub = parent?.OpenSubKey(UninstallKeyName);
-            var loc = sub?.GetValue("InstallLocation") as string;
-            // briše se samo unos stare instalacije (InstallLocation = stari folder ili ga nema)
-            if (sub != null && (loc == null || string.Equals(Full(loc), legacy, StringComparison.OrdinalIgnoreCase)))
+            bool match;
+            using (var sub = Registry.CurrentUser.OpenSubKey(UninstallParentKey + "\\" + UninstallKeyName))
             {
-                sub.Dispose();
-                parent!.DeleteSubKeyTree(UninstallKeyName, false);
+                var loc = sub?.GetValue("InstallLocation") as string;
+                // briše se samo unos stare instalacije (InstallLocation = stari folder ili ga nema)
+                match = sub != null && (loc == null || string.Equals(Full(loc), legacy, StringComparison.OrdinalIgnoreCase));
+            }
+            if (match)
+            {
+                using var parent = Registry.CurrentUser.OpenSubKey(UninstallParentKey, writable: true)
+                    ?? throw new InvalidOperationException("Ključ za Aplikacije nije moguće otvoriti za pisanje.");
+                parent.DeleteSubKeyTree(UninstallKeyName, false);
+                using var check = Registry.CurrentUser.OpenSubKey(UninstallParentKey + "\\" + UninstallKeyName);
+                if (check != null) throw new InvalidOperationException("Unos u Aplikacijama i dalje postoji posle brisanja.");
                 removedKey = true;
             }
         }
-        catch { }
+        catch (Exception ex) { regError = ex; }
 
         bool removedDir = false;
+        Exception? dirError = null;
         if (Directory.Exists(legacy) && File.Exists(Path.Combine(legacy, "NoteManager.exe")))
         {
-            try { Directory.Delete(legacy, true); removedDir = true; } catch { }
+            try { Directory.Delete(legacy, true); removedDir = true; } catch (Exception ex) { dirError = ex; }
         }
-        return new(false, null, removedDir, removedLinks, removedKey);
+        return new(false, null, removedDir, removedLinks, removedKey) { RegistryError = regError, DirectoryError = dirError };
     }
 
     public static string? ReadShortcutTarget(string lnk)

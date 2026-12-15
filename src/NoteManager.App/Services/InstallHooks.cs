@@ -37,9 +37,12 @@ internal static class InstallHooks
         try
         {
             var m = CreateMigration();
-            if (!Directory.Exists(m.LegacyDir)) return;
+            // ponavlja se pri svakom pokretanju dok god postoji stari program ILI njegov unos u Aplikacijama
+            if (!m.HasLegacyLeftovers()) return;
             var r = m.Run();
             if (r.Skipped) Log.Error("legacy-migration-skipped", new InvalidOperationException(r.SkipReason));
+            if (r.RegistryError != null) Log.Error("legacy-migration-registry", r.RegistryError);
+            if (r.DirectoryError != null) Log.Error("legacy-migration-folder", r.DirectoryError);
         }
         catch (Exception ex) { Log.Error("legacy-migration", ex); }
     }

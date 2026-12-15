@@ -101,6 +101,37 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void Removes_leftover_uninstall_entry_when_folder_is_already_gone()
+    {
+        // stanje posle delimičnog prelaska: folder obrisan, unos u Aplikacijama ostao
+        using (var k = Registry.CurrentUser.CreateSubKey(_regParent + @"\NoteManager"))
+        {
+            k.SetValue("DisplayName", "Note Manager");
+            k.SetValue("DisplayVersion", "1.0.0");
+            k.SetValue("InstallLocation", Legacy);
+            k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+        }
+        var m = Migration();
+        Assert.False(Directory.Exists(Legacy));
+        Assert.True(m.HasLegacyLeftovers());
+        var r = m.Run();
+        Assert.Null(r.RegistryError);
+        Assert.True(r.RemovedUninstallKey);
+        Assert.False(m.HasLegacyLeftovers());
+        using var after = Registry.CurrentUser.OpenSubKey(_regParent + @"\NoteManager");
+        Assert.Null(after);
+    }
+
+    [Fact]
+    public void No_leftovers_when_nothing_installed_or_entry_belongs_to_other_program()
+    {
+        Assert.False(Migration().HasLegacyLeftovers());
+        using (var k = Registry.CurrentUser.CreateSubKey(_regParent + @"\NoteManager"))
+            k.SetValue("InstallLocation", @"C:\Neki\Drugi\Program");
+        Assert.False(Migration().HasLegacyLeftovers());
+    }
+
+    [Fact]
     public void Keeps_shortcuts_that_point_to_new_velopack_install()
     {
         CreateLegacyInstall();
