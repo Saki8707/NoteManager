@@ -123,6 +123,25 @@ public class MigrationTests : IDisposable
     }
 
     [Fact]
+    public void Detailed_log_describes_every_step_without_paths()
+    {
+        CreateLegacyInstall();
+        MakeShortcut(Path.Combine(Desktop, "Note Manager.lnk"), Path.Combine(Legacy, "NoteManager.exe"));
+        var m = Migration();
+        var (found, details) = m.CheckLeftovers();
+        Assert.True(found);
+        Assert.Contains("program=True", details);
+        Assert.Contains("keyMatched=True", details);
+        var r = m.Run();
+        var line = r.ForLog();
+        Assert.Contains("folderFound=True folderRemoved=True", line);
+        Assert.Contains("keyFound=True keyMatched=True keyRemoved=True", line);
+        Assert.Contains("shortcutsChecked=1 shortcutsRemoved=1", line);
+        Assert.Contains("regError=-", line);
+        Assert.DoesNotContain(_dir.Path, line);
+    }
+
+    [Fact]
     public void No_leftovers_when_nothing_installed_or_entry_belongs_to_other_program()
     {
         Assert.False(Migration().HasLegacyLeftovers());

@@ -761,7 +761,7 @@ internal sealed partial class SettingsView : UserControl
             notes.Text = MainWindow.NotesToText(u.AvailableNotes);
             notesCard.Visibility = av != null ? Visibility.Visible : Visibility.Collapsed;
             updateBtn.Visibility = av != null ? Visibility.Visible : Visibility.Collapsed;
-            checkBtn.IsEnabled = updateBtn.IsEnabled = !u.Busy && u.IsInstalled;
+            checkBtn.IsEnabled = updateBtn.IsEnabled = !u.Busy && u.CanUpdate;
             status.Text = u.Busy ? "Rad u toku…"
                 : u.LastError ?? (u.LastCheck is { } lc ? $"Poslednja provera: {lc:dd.MM.yyyy HH:mm}" : "");
         }
@@ -774,7 +774,17 @@ internal sealed partial class SettingsView : UserControl
         p.Children.Add(UiX.Row(8, checkBtn, updateBtn));
         p.Children.Add(status);
         p.Children.Add(notesCard);
-        if (!u.IsInstalled)
+        if (u.BlockedByForeignPackage)
+        {
+            p.Children.Add(new InfoBar
+            {
+                Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false,
+                Title = "Ažuriranje je isključeno",
+                Message = "Note Manager je pokrenut iz druge aplikacije, pa Windows njegove podatke možda čuva u odvojenoj kopiji. " +
+                          "Zatvorite ga (ikonica pored sata → Izlaz) i pokrenite prečicom sa radne površine ili iz Start menija.",
+            });
+        }
+        else if (!u.IsInstalled)
         {
             p.Children.Add(new InfoBar
             {

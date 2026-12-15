@@ -425,6 +425,49 @@ public sealed class NoteDatabase : IDisposable
         }
     }
 
+    public sealed record DbCounts(long Tabs, long History, long Stats, long ClosedTabs, long LastHistoryUpdate, long LastStatsUpdate);
+
+    public DbCounts GetCounts()
+    {
+        lock (_lock) { return ReadCounts(_conn); }
+    }
+
+    private static DbCounts ReadCounts(SqliteConnection c)
+    {
+        long Q(string sql) { using var cmd = c.CreateCommand(); cmd.CommandText = sql; return Convert.ToInt64(cmd.ExecuteScalar()); }
+        return new(Q("SELECT COUNT(*) FROM tabs"), Q("SELECT COUNT(*) FROM history"), Q("SELECT COUNT(*) FROM stats"),
+            Q("SELECT COUNT(*) FROM closed_tabs"), Q("SELECT IFNULL(MAX(updated_at),0) FROM history"), Q("SELECT IFNULL(MAX(updated_at),0) FROM stats"));
+    }
+
+    public sealed record InspectResult(string Integrity, DbCounts Counts, int UnreadableTabs, int UnreadableHistory);
+
+    /// <summary>
+    /// Otvara bazu SAMO ZA ČITANJE (npr. rezervnu kopiju) i proverava integritet, broj zapisa i da li se svi
+    /// šifrovani zapisi mogu dešifrovati datim ključem. Ništa ne upisuje.
+    /// </summary>
+    public static InspectResult InspectReadOnly(string dbPath, DataProtector protector)
+    {
+        var cs = new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
+        using var c = new SqliteConnection(cs);
+        c.Open();
+        string integrity;
+        using (var cmd = c.CreateCommand()) { cmd.CommandText = "PRAGMA integrity_check;"; integrity = cmd.ExecuteScalar() as string ?? ""; }
+        var counts = ReadCounts(c);
+        int badTabs = 0, badHist = 0;
+        foreach (var (table, isTab) in new[] { ("tabs", true), ("history", false) })
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT data FROM {table};";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                try { protector.Decrypt((byte[])r[0]); }
+                catch { if (isTab) badTabs++; else badHist++; }
+            }
+        }
+        return new(integrity, counts, badTabs, badHist);
+    }
+
     /// <summary>Konzistentna kopija cele baze (VACUUM INTO) — npr. pre ažuriranja aplikacije. Podaci ostaju šifrovani.</summary>
     public void BackupTo(string path)
     {

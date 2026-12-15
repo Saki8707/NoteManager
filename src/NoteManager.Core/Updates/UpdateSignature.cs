@@ -68,18 +68,30 @@ public static class UpdateSignature
     /// </summary>
     public static string? VerifyPackage(string packagePath, string packageId, string version, string? manifestSha256,
                                         SignatureDocument? doc, string publicKeyBase64)
+        => VerifyPackageDetailed(packagePath, packageId, version, manifestSha256, doc, publicKeyBase64).Message;
+
+    /// <summary>
+    /// Isto kao <see cref="VerifyPackage"/>, ali vraća i kod razloga i skraćene kontrolne zbirove za dnevnik
+    /// (bez putanja i bez ličnih podataka). Nikada ne propušta paket koji nije potpuno proveren.
+    /// </summary>
+    public static VerificationResult VerifyPackageDetailed(string packagePath, string packageId, string version, string? manifestSha256,
+                                                           SignatureDocument? doc, string publicKeyBase64)
     {
-        if (string.IsNullOrWhiteSpace(publicKeyBase64)) return "Aplikacija nema javni ključ za proveru potpisa.";
-        if (doc == null) return "Paket nema potpis.";
+        static string P(string? h) => string.IsNullOrEmpty(h) ? "-" : h.Length > 12 ? h[..12].ToUpperInvariant() : h.ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(publicKeyBase64)) return new(VerifyCode.NoPublicKey, "Aplikacija nema javni ključ za proveru potpisa.", null, null, null, null);
+        if (doc == null) return new(VerifyCode.NoSignature, "Paket nema potpis.", null, null, P(manifestSha256), null);
         if (!string.Equals(doc.PackageId, packageId, StringComparison.Ordinal) || !string.Equals(doc.Version, version, StringComparison.Ordinal))
-            return "Potpis ne odgovara ovoj verziji.";
-        if (!File.Exists(packagePath)) return "Preuzeti paket nije pronađen.";
+            return new(VerifyCode.WrongPackageOrVersion, "Potpis ne odgovara ovoj verziji.", null, P(doc.Sha256), P(manifestSha256), null);
+        if (!File.Exists(packagePath)) return new(VerifyCode.PackageMissing, "Preuzeti paket nije pronađen.", null, P(doc.Sha256), P(manifestSha256), null);
+        var size = new FileInfo(packagePath).Length;
         var actual = FileSha256(packagePath);
-        if (!string.Equals(actual, doc.Sha256, StringComparison.OrdinalIgnoreCase)) return "Kontrolni zbir paketa se ne poklapa sa potpisom.";
+        if (!string.Equals(actual, doc.Sha256, StringComparison.OrdinalIgnoreCase))
+            return new(VerifyCode.HashMismatchSignature, "Kontrolni zbir paketa se ne poklapa sa potpisom.", P(actual), P(doc.Sha256), P(manifestSha256), size);
         if (!string.IsNullOrEmpty(manifestSha256) && !string.Equals(actual, manifestSha256, StringComparison.OrdinalIgnoreCase))
-            return "Kontrolni zbir paketa se ne poklapa sa spiskom verzija.";
-        if (!Verify(Payload(packageId, version, actual), doc.Signature, publicKeyBase64)) return "Digitalni potpis paketa nije ispravan.";
-        return null;
+            return new(VerifyCode.HashMismatchManifest, "Kontrolni zbir paketa se ne poklapa sa spiskom verzija.", P(actual), P(doc.Sha256), P(manifestSha256), size);
+        if (!Verify(Payload(packageId, version, actual), doc.Signature, publicKeyBase64))
+            return new(VerifyCode.BadSignature, "Digitalni potpis paketa nije ispravan.", P(actual), P(doc.Sha256), P(manifestSha256), size);
+        return new(VerifyCode.Ok, null, P(actual), P(doc.Sha256), P(manifestSha256), size);
     }
 
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -93,6 +105,23 @@ public static class UpdateSignature
         try { return JsonSerializer.Deserialize<SignatureDocument>(json, JsonOptions); }
         catch (JsonException) { return null; }
     }
+}
+
+public enum VerifyCode
+{
+    Ok, NoPublicKey, NoSignature, WrongPackageOrVersion, PackageMissing, HashMismatchSignature, HashMismatchManifest, BadSignature,
+}
+
+/// <summary>Rezultat provere paketa. Kontrolni zbirovi su skraćeni (12 znakova) — dovoljno za dijagnostiku.</summary>
+public sealed record VerificationResult(VerifyCode Code, string? Message, string? FileSha256, string? SignatureSha256, string? ManifestSha256, long? Size)
+{
+    public bool Ok => Code == VerifyCode.Ok;
+
+    /// <summary>Greška u samom paketu (a ne u fajlu potpisa) — tada ima smisla ponovo preuzeti pun paket.</summary>
+    public bool IsPackageProblem => Code is VerifyCode.PackageMissing or VerifyCode.HashMismatchSignature or VerifyCode.HashMismatchManifest;
+
+    public string ForLog() =>
+        $"code={Code} size={(Size?.ToString() ?? "-")} file={FileSha256 ?? "-"} sig={SignatureSha256 ?? "-"} manifest={ManifestSha256 ?? "-"}";
 }
 
 public sealed class SignatureDocument

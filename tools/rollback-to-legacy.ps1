@@ -4,24 +4,43 @@
 # Pokretanje (Note Manager mora biti zatvoren):
 #   powershell -ExecutionPolicy Bypass -File tools\rollback-to-legacy.ps1 -Backup "<folder kopije>" [-RestoreData]
 # -WhatIf samo prikazuje šta bi se uradilo.
+#
+# VAŽNO: pokreni iz OBIČNOG Windows PowerShell-a (Start meni), NE iz Claude aplikacije — tamo Windows
+# prikazuje preusmerenu kopiju %LOCALAPPDATA% i registra. Skripta to proverava i tada odbija rad.
+# -RestoreData odbija kopiju čiji su podaci STARIJI od trenutnih (zaštita od vraćanja zastarelih podataka),
+# osim uz izričit -AllowOlderData.
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)][string]$Backup,
     [switch]$RestoreData,
+    [switch]$AllowOlderData,
     [string]$LocalAppData = $env:LOCALAPPDATA,
     [string]$StartMenuDir = [Environment]::GetFolderPath('Programs'),
     [string]$DesktopDir = [Environment]::GetFolderPath('DesktopDirectory'),
     [string]$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoteManager',
     [switch]$SkipRunningCheck,
-    [switch]$SkipVelopackUninstall
+    [switch]$SkipVelopackUninstall,
+    [switch]$SkipPackageCheck
 )
 $ErrorActionPreference = 'Stop'
 $data = Join-Path $LocalAppData 'NoteManager'
 $program = Join-Path $LocalAppData 'Programs\NoteManager'
 $velopack = Join-Path $LocalAppData 'NoteManagerApp'
 
+if (-not $SkipPackageCheck) {
+    . (Join-Path $PSScriptRoot 'redirect-check.ps1')
+    Assert-NmNotRedirected
+}
+
 if (-not (Test-Path (Join-Path $Backup 'program\NoteManager.exe'))) { throw "U kopiji nema starog programa: $Backup\program" }
 if ($RestoreData -and -not (Test-Path (Join-Path $Backup 'data\key.dat'))) { throw "U kopiji nema podataka: $Backup\data" }
+if ($RestoreData -and -not $AllowOlderData) {
+    $cur = Get-ChildItem $data -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'notemanager.db*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $bak = Get-ChildItem (Join-Path $Backup 'data') -File | Where-Object { $_.Name -like 'notemanager.db*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($cur -and $bak -and $bak.LastWriteTime -lt $cur.LastWriteTime) {
+        throw ("Podaci u kopiji ({0:dd.MM.yyyy HH:mm}) su STARIJI od trenutnih ({1:dd.MM.yyyy HH:mm}). Vraćanje bi izgubilo novije unose. Ako si sigurna, dodaj -AllowOlderData." -f $bak.LastWriteTime, $cur.LastWriteTime)
+    }
+}
 if (-not $SkipRunningCheck -and (Get-Process NoteManager -ErrorAction SilentlyContinue)) {
     throw 'Note Manager je pokrenut. Zatvori ga (ikonica pored sata -> Izlaz) pa pokreni skriptu ponovo.'
 }

@@ -15,10 +15,20 @@ internal sealed class AppServices : IDisposable
     public string KeyPath => Path.Combine(DataDir, "key.dat");
     public static string LogPath => Path.Combine(DataDir, "logs", "errors.log");
 
+    /// <summary>Dnevnik ažuriranja i prelaska sa stare instalacije (logs\update.log) — bez sadržaja unosa.</summary>
+    public static NoteManager.Core.Updates.FileUpdateLog UpdateLog { get; } = new(Path.Combine(DataDir, "logs", "update.log"));
+
     public SettingsStore SettingsStore { get; }
     public AppSettings Settings { get; set; }
     public NoteDatabase Db { get; }
+    public DataProtector Protector { get; }
     public string? StartupWarning { get; private set; }
+
+    /// <summary>
+    /// Aplikacija je pokrenuta iz paketa druge aplikacije (npr. Claude desktop) — Windows tada preusmerava
+    /// %LOCALAPPDATA% u privatnu kopiju, pa ovo NISU korisnikovi stvarni podaci. Ažuriranje je tada isključeno.
+    /// </summary>
+    public static string? ForeignPackage { get; } = ProcessContext.ForeignContext();
 
     private readonly SemaphoreSlim _settingsGate = new(1, 1);
 
@@ -28,7 +38,13 @@ internal sealed class AppServices : IDisposable
         SettingsStore = new SettingsStore(SettingsPath);
         Settings = SettingsStore.Load(out var w);
         StartupWarning = w;
+        if (ForeignPackage != null)
+        {
+            UpdateLog.Write("startup-foreign-package", "pokrenuto unutar paketa druge aplikacije; podaci se preusmeravaju");
+            StartupWarning = (StartupWarning + " Note Manager je pokrenut iz druge aplikacije, pa Windows podatke možda čuva u odvojenoj kopiji. Zatvorite ga i pokrenite prečicom sa radne površine ili iz Start menija. Ažuriranje je u ovom režimu isključeno.").Trim();
+        }
         var protector = DataProtector.LoadOrCreate(KeyPath);
+        Protector = protector;
         try
         {
             Db = new NoteDatabase(DbPath, protector);

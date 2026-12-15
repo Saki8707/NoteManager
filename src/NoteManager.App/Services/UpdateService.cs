@@ -1,15 +1,14 @@
 using System.Net.Http;
+using NoteManager.Core.Data;
 using NoteManager.Core.Updates;
-using Velopack;
-using Velopack.Locators;
-using Velopack.Sources;
 
 namespace NoteManager.App.Services;
 
 /// <summary>
 /// Ažuriranja preko javnih GitHub Releases (Velopack). Bez tokena i bez prijave.
-/// Tok: provera → (potvrda korisnika) → preuzimanje → provera SHA256 i digitalnog potpisa →
-/// rezervna kopija podataka → čuvanje stanja → instalacija i ponovno pokretanje.
+/// Ceo tok instalacije je u <see cref="UpdateCoordinator"/> (Core, pokriven testovima):
+/// potpis → preuzimanje → provera (uz jedan pokušaj sa punim paketom ako delta ne prođe) →
+/// čuvanje stanja → rezervna kopija + provera kopije → instalacija.
 /// </summary>
 internal sealed class UpdateService
 {
@@ -17,10 +16,11 @@ internal sealed class UpdateService
     public const string PackageId = "NoteManagerApp";
     private const int KeepBackups = 3;
 
-    private readonly UpdateManager? _mgr;
+    private readonly IUpdateClient? _client;
     private static readonly HttpClient Http = CreateHttp();
+    private readonly IUpdateLog _log = AppServices.UpdateLog;
 
-    public UpdateInfo? Available { get; private set; }
+    public UpdateCandidate? Available { get; private set; }
     public DateTimeOffset? LastCheck { get; private set; }
     public string? LastError { get; private set; }
     public bool Busy { get; private set; }
@@ -28,30 +28,20 @@ internal sealed class UpdateService
 
     public UpdateService()
     {
-        try
-        {
-            _mgr = new UpdateManager(new GithubSource(RepoUrl, null, false), new UpdateOptions { AllowVersionDowngrade = false });
-        }
+        try { _client = new VelopackUpdateClient(RepoUrl, AssemblyVersion); }
         catch (Exception ex) { Log.Error("update-init", ex); }
     }
 
-    /// <summary>Ažuriranje radi samo kada je aplikacija instalirana preko Setup.exe (Velopack).</summary>
-    public bool IsInstalled
-    {
-        get { try { return _mgr?.IsInstalled == true; } catch { return false; } }
-    }
+    private static string AssemblyVersion => typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
-    public string CurrentVersion
-    {
-        get
-        {
-            try { if (_mgr?.CurrentVersion is { } v) return v.ToString(); } catch { }
-            return typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-        }
-    }
+    /// <summary>Ažuriranje radi samo za instalaciju preko Setup.exe i kada nije pokrenuto iz druge aplikacije.</summary>
+    public bool IsInstalled => _client?.IsInstalled == true;
+    public bool BlockedByForeignPackage => AppServices.ForeignPackage != null;
+    public bool CanUpdate => IsInstalled && !BlockedByForeignPackage;
 
-    public string? AvailableVersion => Available?.TargetFullRelease.Version.ToString();
-    public string? AvailableNotes => Available?.TargetFullRelease.NotesMarkdown;
+    public string CurrentVersion => _client?.CurrentVersion ?? AssemblyVersion;
+    public string? AvailableVersion => Available?.Version;
+    public string? AvailableNotes => Available?.NotesMarkdown;
 
     private static HttpClient CreateHttp()
     {
@@ -65,18 +55,20 @@ internal sealed class UpdateService
     /// <summary>Proverava GitHub Releases. Ne preuzima i ne instalira ništa.</summary>
     public async Task<bool> CheckAsync()
     {
-        if (_mgr == null || !IsInstalled || Busy) return false;
+        if (_client == null || !CanUpdate || Busy) return false;
         Busy = true; LastError = null; Changed();
         try
         {
-            Available = await _mgr.CheckForUpdatesAsync();
+            Available = await _client.CheckAsync(CancellationToken.None);
             LastCheck = DateTimeOffset.Now;
+            _log.Write("check", $"current={CurrentVersion} available={(Available?.Version ?? "-")} deltas={(Available?.HasDeltas.ToString() ?? "-")}");
             return Available != null;
         }
         catch (Exception ex)
         {
             Log.Error("update-check", ex);
-            LastError = ex is HttpRequestException or TaskCanceledException
+            _log.Write("check-failed", ex.GetType().Name);
+            LastError = UpdateCoordinator.IsNetwork(ex)
                 ? "Nema veze sa GitHub-om. Proverite internet i pokušajte ponovo."
                 : "Provera ažuriranja nije uspela.";
             return false;
@@ -85,81 +77,47 @@ internal sealed class UpdateService
     }
 
     /// <summary>
-    /// Preuzima i proverava paket, pravi rezervnu kopiju podataka, poziva <paramref name="saveState"/>
-    /// i tek onda instalira i ponovo pokreće aplikaciju. Ako bilo koji korak ne uspe, ništa se ne instalira
-    /// i aplikacija nastavlja da radi u postojećoj verziji. Vraća poruku o grešci ili null (proces se tada gasi).
+    /// Instalira dostupnu verziju. Vraća poruku o grešci ili null (tada se proces gasi radi instalacije).
+    /// <paramref name="saveState"/> čuva podatke; <paramref name="restoreAfterFailure"/> vraća aplikaciju u normalan rad.
     /// </summary>
-    public async Task<string?> DownloadVerifyAndApplyAsync(Action<int> progress, Func<string, Task> backup, Action saveState)
+    public async Task<string?> InstallAsync(Action<int> progress, AppServices services, Action saveState, Action restoreAfterFailure)
     {
-        if (_mgr == null || Available == null) return "Nema dostupnog ažuriranja.";
-        if (!UpdateSignature.IsConfigured) return "Aplikacija nema javni ključ za proveru potpisa.";
-        var info = Available;
-        var asset = info.TargetFullRelease;
-        var version = asset.Version.ToString();
+        if (_client == null || Available == null) return "Nema dostupnog ažuriranja.";
+        if (!CanUpdate) return "Ažuriranje nije moguće u ovom režimu rada.";
         Busy = true; LastError = null; Changed();
         try
         {
-            await _mgr.DownloadUpdatesAsync(info, progress);
-
-            // 1) kriptografska provera autentičnosti
-            var path = Path.Combine(VelopackLocator.Current.PackagesDir!, asset.FileName);
-            var sigUrl = $"{RepoUrl}/releases/download/v{version}/{UpdateSignature.SignatureAssetName(PackageId, version)}";
-            SignatureDocument? doc = null;
-            try { doc = UpdateSignature.ParseDocument(await Http.GetStringAsync(sigUrl)); }
-            catch (HttpRequestException ex) when (ex.StatusCode is null || (int)ex.StatusCode >= 500 || ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-            {
-                // problem sa vezom ili GitHub-om, a ne nedostajući potpis: ništa se ne instalira, pokušati kasnije
-                TryDelete(path);
-                Log.Error("update-signature-download", ex);
-                return "Potpis ažuriranja nije mogao da se preuzme (veza sa GitHub-om). Ništa nije instalirano — pokušajte ponovo kasnije.";
-            }
-            catch (TaskCanceledException ex)
-            {
-                TryDelete(path);
-                Log.Error("update-signature-download", ex);
-                return "Preuzimanje potpisa je isteklo (veza sa GitHub-om). Ništa nije instalirano — pokušajte ponovo kasnije.";
-            }
-            catch (HttpRequestException) { /* 404 i slično: potpis ne postoji → doc ostaje null → odbijeno */ }
-            var err = UpdateSignature.VerifyPackage(path, asset.PackageId, version, asset.SHA256, doc, UpdateSigningKey.PublicKey);
-            if (err != null)
-            {
-                TryDelete(path);
-                Log.Error("update-signature", new InvalidDataException(err));
-                return "Ažuriranje je odbijeno: " + err + " Ništa nije instalirano.";
-            }
-
-            // 2) rezervna kopija podataka (za ručni povratak ako zatreba)
-            var dir = Path.Combine(AppServices.DataDir, "backups", $"pre-update-{CurrentVersion}-to-{version}-{DateTime.Now:yyyyMMdd-HHmmss}");
-            Directory.CreateDirectory(dir);
-            await backup(dir);
-            PruneBackups();
-
-            // 3) sačuvaj sve i instaliraj — Velopack zamenjuje verziju atomski; ako primena ne uspe,
-            //    ostaje i ponovo se pokreće prethodna verzija.
-            saveState();
-            _mgr.ApplyUpdatesAndRestart(asset);
-            return null;
+            var backup = new AppUpdateBackup(services, KeepBackups);
+            var coord = new UpdateCoordinator(_client, new HttpSignatureFetcher(Http, RepoUrl), backup, _log, UpdateSigningKey.PublicKey);
+            var outcome = await coord.InstallAsync(Available, progress, saveState, restoreAfterFailure, CancellationToken.None);
+            if (outcome.Status == UpdateStatus.Applied) return null;
+            Log.Error("update-" + outcome.Status.ToString().ToLowerInvariant(), new InvalidOperationException(outcome.VerifyCode?.ToString() ?? outcome.Status.ToString()));
+            return outcome.Message;
         }
         catch (Exception ex)
         {
-            Log.Error("update-apply", ex);
-            return ex is HttpRequestException or TaskCanceledException
-                ? "Preuzimanje nije uspelo (veza sa GitHub-om). Trenutna verzija nastavlja da radi."
-                : "Ažuriranje nije uspelo. Trenutna verzija nastavlja da radi.";
+            Log.Error("update-install", ex);
+            _log.Write("install-exception", ex.GetType().Name);
+            restoreAfterFailure();
+            return "Ažuriranje nije uspelo. Trenutna verzija nastavlja da radi.";
         }
         finally { Busy = false; Changed(); }
     }
 
-    private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
-
-    private static void PruneBackups()
+    /// <summary>Rezervna kopija iz baze koju aplikacija stvarno koristi, sa proverom pre instalacije.</summary>
+    private sealed class AppUpdateBackup : IUpdateBackup
     {
-        try
+        private readonly AppServices _s;
+        private readonly int _keep;
+        public AppUpdateBackup(AppServices s, int keep) { _s = s; _keep = keep; }
+
+        public Task<BackupResult> CreateAndVerifyAsync(string fromVersion, string toVersion, CancellationToken ct) => Task.Run(() =>
         {
-            var root = new DirectoryInfo(Path.Combine(AppServices.DataDir, "backups"));
-            foreach (var d in root.GetDirectories("pre-update-*").OrderByDescending(d => d.CreationTimeUtc).Skip(KeepBackups))
-                d.Delete(true);
-        }
-        catch (Exception ex) { Log.Error("backup-prune", ex); }
+            var root = Path.Combine(AppServices.DataDir, "backups");
+            var name = $"pre-update-{fromVersion}-to-{toVersion}-{DateTime.Now:yyyyMMdd-HHmmss}";
+            var r = DataBackup.CreateAndVerify(_s.Db, _s.Protector, AppServices.DataDir, Path.Combine(root, name));
+            if (r.Ok) DataBackup.Prune(root, _keep);
+            return new BackupResult(r.Ok, r.Error, name);
+        }, ct);
     }
 }

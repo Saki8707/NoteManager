@@ -28,23 +28,39 @@ public sealed class LegacyInstallMigration
         /// <summary>Greška pri brisanju unosa iz „Aplikacija“ (ako je bilo), da bi se upisala u dnevnik.</summary>
         public Exception? RegistryError { get; init; }
         public Exception? DirectoryError { get; init; }
+        public bool FolderFound { get; init; }
+        public bool KeyFound { get; init; }
+        public bool KeyMatched { get; init; }
+        public int ShortcutsChecked { get; init; }
+        public List<string> ShortcutErrors { get; init; } = new();
+
+        /// <summary>Red za dnevnik — samo imena prečica i tipovi grešaka, bez putanja.</summary>
+        public string ForLog() =>
+            $"skipped={Skipped}{(SkipReason != null ? " reason=\"" + SkipReason + "\"" : "")} folderFound={FolderFound} folderRemoved={RemovedDir} " +
+            $"keyFound={KeyFound} keyMatched={KeyMatched} keyRemoved={RemovedUninstallKey} shortcutsChecked={ShortcutsChecked} shortcutsRemoved={RemovedShortcuts.Count} " +
+            $"regError={(RegistryError == null ? "-" : RegistryError.GetType().Name + ": " + RegistryError.Message)} " +
+            $"dirError={(DirectoryError == null ? "-" : DirectoryError.GetType().Name)} shortcutErrors={(ShortcutErrors.Count == 0 ? "-" : string.Join(",", ShortcutErrors))}";
     }
 
     /// <summary>
     /// Da li ima šta da se ukloni: stari program ILI unos stare instalacije u „Aplikacijama“.
     /// (Unos može ostati i kada je folder već obrisan, pa se proverava odvojeno.)
     /// </summary>
-    public bool HasLegacyLeftovers()
+    public bool HasLegacyLeftovers() => CheckLeftovers().Found;
+
+    /// <summary>Isto kao <see cref="HasLegacyLeftovers"/>, ali vraća i opis za dnevnik (uključujući grešku, ako je bilo).</summary>
+    public (bool Found, string Details) CheckLeftovers()
     {
-        if (File.Exists(Path.Combine(LegacyDir, "NoteManager.exe"))) return true;
+        bool exe = File.Exists(Path.Combine(LegacyDir, "NoteManager.exe"));
         try
         {
             using var sub = Registry.CurrentUser.OpenSubKey(UninstallParentKey + "\\" + UninstallKeyName);
             var loc = sub?.GetValue("InstallLocation") as string;
-            return sub != null && loc != null &&
+            bool keyMatch = sub != null && loc != null &&
                    string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetFullPath(LegacyDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            return (exe || keyMatch, $"program={exe} keyFound={sub != null} keyMatched={keyMatch}");
         }
-        catch { return false; }
+        catch (Exception ex) { return (exe, $"program={exe} keyCheckError={ex.GetType().Name}: {ex.Message}"); }
     }
 
     public string LegacyExe => Path.Combine(LegacyDir, "NoteManager.exe");
@@ -66,26 +82,31 @@ public sealed class LegacyInstallMigration
         if (IsRunning(LegacyExe))
             return new(true, "Stara verzija je pokrenuta.", false, removedLinks, false);
 
+        var shortcutErrors = new List<string>();
+        int checkedLinks = 0;
         foreach (var lnk in ShortcutPaths)
         {
             try
             {
-                if (File.Exists(lnk) && string.Equals(ShortcutTarget(lnk), LegacyExe, StringComparison.OrdinalIgnoreCase))
+                if (!File.Exists(lnk)) continue;
+                checkedLinks++;
+                if (string.Equals(ShortcutTarget(lnk), LegacyExe, StringComparison.OrdinalIgnoreCase))
                 {
                     File.Delete(lnk);
                     removedLinks.Add(lnk);
                 }
             }
-            catch { /* prečica se preskače */ }
+            catch (Exception ex) { shortcutErrors.Add(ex.GetType().Name); }
         }
 
-        bool removedKey = false;
+        bool removedKey = false, keyFound = false, match = false;
+        bool folderFound = Directory.Exists(legacy) && File.Exists(Path.Combine(legacy, "NoteManager.exe"));
         Exception? regError = null;
         try
         {
-            bool match;
             using (var sub = Registry.CurrentUser.OpenSubKey(UninstallParentKey + "\\" + UninstallKeyName))
             {
+                keyFound = sub != null;
                 var loc = sub?.GetValue("InstallLocation") as string;
                 // briše se samo unos stare instalacije (InstallLocation = stari folder ili ga nema)
                 match = sub != null && (loc == null || string.Equals(Full(loc), legacy, StringComparison.OrdinalIgnoreCase));
@@ -108,7 +129,11 @@ public sealed class LegacyInstallMigration
         {
             try { Directory.Delete(legacy, true); removedDir = true; } catch (Exception ex) { dirError = ex; }
         }
-        return new(false, null, removedDir, removedLinks, removedKey) { RegistryError = regError, DirectoryError = dirError };
+        return new(false, null, removedDir, removedLinks, removedKey)
+        {
+            RegistryError = regError, DirectoryError = dirError, FolderFound = folderFound, KeyFound = keyFound, KeyMatched = match,
+            ShortcutsChecked = checkedLinks, ShortcutErrors = shortcutErrors,
+        };
     }
 
     public static string? ReadShortcutTarget(string lnk)

@@ -6,6 +6,7 @@ namespace NoteManager.App.Services;
 /// <summary>
 /// Radnje pri instalaciji/deinstalaciji preko Velopack-a. Korisnički podaci
 /// (%LOCALAPPDATA%\NoteManager) se nikada ne brišu niti premeštaju.
+/// Svaki korak se beleži u logs\update.log (bez putanja i sadržaja unosa).
 /// </summary>
 internal static class InstallHooks
 {
@@ -32,19 +33,33 @@ internal static class InstallHooks
     /// Prelazak sa stare instalacije (Install.cmd) na Setup.exe: uklanja stari program, njegov unos u
     /// „Aplikacije“ i prečice koje pokazuju na stari program. Podaci ostaju.
     /// </summary>
-    public static void RemoveLegacyInstall()
+    public static void RemoveLegacyInstall() => RemoveLegacyInstall("startup");
+
+    public static void RemoveLegacyInstall(string trigger)
     {
+        var log = AppServices.UpdateLog;
         try
         {
+            if (AppServices.ForeignPackage != null)
+            {
+                log.Write("legacy-cleanup", $"trigger={trigger} skipped=foreignPackage");
+                return;
+            }
             var m = CreateMigration();
-            // ponavlja se pri svakom pokretanju dok god postoji stari program ILI njegov unos u Aplikacijama
-            if (!m.HasLegacyLeftovers()) return;
+            var (found, details) = m.CheckLeftovers();
+            log.Write("legacy-check", $"trigger={trigger} found={found} {details}");
+            if (!found) return;
             var r = m.Run();
+            log.Write("legacy-cleanup", $"trigger={trigger} {r.ForLog()}");
             if (r.Skipped) Log.Error("legacy-migration-skipped", new InvalidOperationException(r.SkipReason));
             if (r.RegistryError != null) Log.Error("legacy-migration-registry", r.RegistryError);
             if (r.DirectoryError != null) Log.Error("legacy-migration-folder", r.DirectoryError);
         }
-        catch (Exception ex) { Log.Error("legacy-migration", ex); }
+        catch (Exception ex)
+        {
+            log.Write("legacy-cleanup-exception", $"trigger={trigger} {ex.GetType().Name}: {ex.Message}");
+            Log.Error("legacy-migration", ex);
+        }
     }
 
     /// <summary>Pri deinstalaciji uklanja automatsko pokretanje (podaci ostaju).</summary>

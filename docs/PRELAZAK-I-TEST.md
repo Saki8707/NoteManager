@@ -1,5 +1,20 @@
 # Prelazak na 1.1.0, povratak i test ažuriranja 1.1.0 → 1.1.1
 
+> ## ⚠️ Obavezno: skripte i provere pokretati iz OBIČNOG Windows PowerShell-a
+> Programi koji su MSIX paketi (npr. **Claude desktop aplikacija** i PowerShell/terminal pokrenut iz nje) ne vide
+> stvarni `%LOCALAPPDATA%` i deo registra — Windows im prikazuje **privatnu, preusmerenu kopiju**
+> (`%LOCALAPPDATA%\Packages\<paket>\LocalCache\Local\…`). Provere i kopije napravljene odatle mogu sadržati
+> **zastarele podatke** koji nisu tvoji stvarni podaci.
+> - Otvori **Start meni → Windows PowerShell** i tek tamo pokreni skripte.
+> - Od verzije 1.1.2 skripte to same proveravaju (probni fajl) i odbijaju rad u preusmerenom okruženju.
+> - Note Manager pokretan iz takvog programa prikazuje upozorenje i isključuje ažuriranje.
+>
+> **Poznato stanje (15. 12. 2026):** kopije `%USERPROFILE%\NoteManager-backup\pre-1.1.0-20261215-120044` i
+> `…\manual-20261215-130344` napravljene su iz preusmerenog okruženja i sadrže **zastarele podatke od 7. 12.**
+> Programski deo (stari 1.0.0) u prvoj kopiji je ispravan. **Ne koristiti ih za vraćanje podataka**
+> (`-RestoreData`). Ispravna kopija stvarnih podataka pre ažuriranja na 1.1.1 je
+> `%LOCALAPPDATA%\NoteManager\backups\pre-update-1.1.0-to-1.1.1-20261215-123840` (napravila ju je aplikacija).
+
 ## A. Bezbedan prelazak sa stare instalacije (1.0.0, Install.cmd) na 1.1.0
 
 Šta se menja: program prelazi iz `%LOCALAPPDATA%\Programs\NoteManager` u `%LOCALAPPDATA%\NoteManagerApp`.
@@ -11,7 +26,8 @@ podešavanja, `key.dat`). Nova verzija ih čita bez konverzije; provereno na kop
    ```powershell
    powershell -ExecutionPolicy Bypass -File tools\pre-upgrade-backup.ps1
    ```
-   Na kraju ispisuje folder kopije, npr. `%USERPROFILE%\NoteManager-backup\pre-1.1.0-20261212-090000`,
+   (iz običnog Windows PowerShell-a!) Prikazuje vreme poslednje izmene podataka — mora odgovarati danu kada si
+   poslednji put radila u aplikaciji. Na kraju ispisuje folder kopije, npr. `%USERPROFILE%\NoteManager-backup\manual-20261216-090000`,
    i proverava kontrolne zbirove svih fajlova. **Zapiši tu putanju.** Kopija sadrži šifrovane podatke i ključ — čuvaj je kao poverljivu.
 3. **Instalacija:** pokreni `NoteManagerApp-win-Setup.exe` (SmartScreen: **More info → Run anyway**).
 4. **Provera posle prvog pokretanja:**
@@ -38,7 +54,24 @@ pa povratak podataka obično **nije potreban**.
    ```
    Deinstalira 1.1.0 (podaci ostaju), vraća stari program, prečice i unos u *Apps*.
 4. Samo ako su i podaci oštećeni, dodaj `-RestoreData`: vraća podatke iz kopije, a trenutne prvo sačuva u
-   `%LOCALAPPDATA%\NoteManager.pre-rollback-<vreme>`.
+   `%LOCALAPPDATA%\NoteManager.pre-rollback-<vreme>`. Skripta odbija kopiju čiji su podaci **stariji** od
+   trenutnih (zaštita od vraćanja zastarelih podataka), osim uz izričit `-AllowOlderData`.
+
+## B2. Kako aplikacija (od 1.1.2) ažurira i šta beleži
+
+Tok (svaki neuspeh = ništa se ne instalira, trenutna verzija radi dalje):
+1. Preuzima **fajl potpisa**. „Nema veze“ se razlikuje od „nema potpisa“ (prvo = pokušaj kasnije, drugo = odbijeno).
+2. Preuzima paket (delta ako postoji). Proverava SHA256 fajla, SHA256 iz potpisa i manifesta i ECDSA potpis.
+3. Ako **sastavljeni/delta** paket ne prođe proveru zbog samog paketa (kontrolni zbir, nedostaje fajl),
+   briše ga i **jednom preuzima pun paket**, pa ga **ponovo u potpunosti proverava**. Provera se nikad ne preskače.
+4. Čuva stanje aplikacije, pa pravi **rezervnu kopiju** i **proverava je**: integritet baze, isti broj tabova,
+   istorije, statistike i zatvorenih tabova kao živa baza, isto vreme poslednje izmene, svi zapisi se dešifruju,
+   `settings.json` i `key.dat` bajt po bajt isti. Ako provera ne uspe → **ažuriranje se prekida**.
+5. Tek tada instalira i ponovo pokreće aplikaciju.
+
+Dnevnik: `%LOCALAPPDATA%\NoteManager\logs\update.log` — događaji, kodovi razloga (npr. `HashMismatchSignature`),
+verzije, veličine, skraćeni kontrolni zbirovi (12 znakova) i koraci čišćenja stare instalacije
+(`legacy-check`, `legacy-cleanup`). Bez sadržaja unosa i bez putanja sa korisničkim imenom.
 
 Rezervna varijanta bez kopije programa: `dist\NoteManager-Setup.zip` (stari instalacioni paket) → `Install.cmd`.
 

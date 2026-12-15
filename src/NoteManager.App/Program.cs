@@ -18,7 +18,7 @@ public static class Program
         // Automatska primena preuzetih paketa je isključena — instalira se samo paket čiji je potpis proveren.
         Velopack.VelopackApp.Build()
             .SetAutoApplyOnStartup(false)
-            .OnFirstRun(_ => Services.InstallHooks.RemoveLegacyInstall())
+            .OnFirstRun(_ => Services.InstallHooks.RemoveLegacyInstall("first-run"))
             .OnBeforeUninstallFastCallback(_ => Services.InstallHooks.BeforeUninstall())
             .Run();
 
